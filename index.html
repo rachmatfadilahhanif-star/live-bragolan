@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nonton Live</title>
+<style>
+body{margin:0;background:#000;color:#fff;font:15px system-ui,sans-serif;text-align:center}
+video{width:100%;height:80vh;object-fit:contain}
+button{font:inherit;padding:10px 16px;margin:4px;border:0;border-radius:4px;background:#3e7bfa;color:#fff}
+</style></head><body>
+<video id="v" autoplay muted playsinline></video>
+<div id="s">Menghubungkan ke studio...</div>
+<button id="jeda">Jeda</button><input id="vol" type="range" min="0" max="1" step="0.05" value="1"><button id="suara">Nyalakan suara</button><button id="penuh">Layar penuh</button>
+<script>
+const q=new URLSearchParams(location.search), API=q.get('api')||'https://script.google.com/macros/s/AKfycbyixIWttVY007km_9GQj8DIX8TBhVQZ_MhwEYoBdwFBlGUYW6TUOUPre3s7L_w44Il_/exec', room=q.get('room')||'live1';
+const v=document.getElementById('v'), s=document.getElementById('s');
+document.getElementById('suara').onclick=()=>{v.muted=false;v.play()};
+const jeda=document.getElementById('jeda');
+jeda.onclick=()=>v.paused?v.play():v.pause();
+v.onpause=()=>jeda.textContent='Putar';
+v.onplay=()=>jeda.textContent='Jeda';
+document.getElementById('vol').oninput=e=>{v.volume=e.target.value;v.muted=false};
+document.getElementById('penuh').onclick=()=>v.requestFullscreen?v.requestFullscreen():v.webkitEnterFullscreen();
+async function api(b){
+  let j;
+  try{j=await (await fetch(API,{method:'POST',body:JSON.stringify({room,...b})})).json()}
+  catch(e){throw new Error('Script tidak bisa dibuka. Cek URL /exec dan akses Anyone')}
+  if(j.error)throw new Error(j.error);
+  return j;
+}
+const tidur=ms=>new Promise(r=>setTimeout(r,ms));
+async function gabung(){
+  const id=Math.random().toString(36).slice(2,10);
+  const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+  let selesai=false;
+  const ulang=alasan=>{if(selesai)return;selesai=true;pc.close();s.textContent=(alasan||'Sambungan putus')+'. Menyambung ulang...';setTimeout(gabung,5000)};
+  pc.ontrack=e=>{v.srcObject=e.streams[0];v.play().catch(()=>{})};
+  pc.onconnectionstatechange=()=>{
+    if(pc.connectionState==='connected')s.textContent='Sedang live';
+    if(['failed','disconnected'].includes(pc.connectionState))ulang('Jaringan memblokir sambungan (mungkin perlu TURN)');
+  };
+  try{
+    await api({action:'send',to:'studio',msg:{type:'join',id}});
+    for(let i=0;i<15&&!pc.remoteDescription;i++){
+      await tidur(2000);
+      const offer=(await api({action:'poll',to:id})).msgs.find(m=>m.type==='offer');
+      if(!offer)continue;
+      s.textContent='Studio menjawab, menyambungkan video...';
+      await pc.setRemoteDescription(offer);
+      await pc.setLocalDescription(await pc.createAnswer());
+      await new Promise(ok=>{setTimeout(ok,2500);pc.onicegatheringstatechange=()=>pc.iceGatheringState==='complete'&&ok()});
+      await api({action:'send',to:'studio',msg:{type:'answer',id,sdp:pc.localDescription.sdp}});
+    }
+    if(!pc.remoteDescription)return ulang('Studio tidak menjawab. Cek Mulai live dan nama room');
+    setTimeout(()=>{if(pc.connectionState!=='connected')ulang('Jaringan memblokir sambungan (mungkin perlu TURN)')},15000);
+  }catch(e){ulang(e.message)}
+}
+if(API&&room)gabung();else s.textContent='Buka lewat link penonton dari studio.';
+</script></body></html>
