@@ -12,21 +12,32 @@ video[hidden]{display:none}
 #bar{flex:none;padding:4px}
 #bar button{padding:8px 12px}
 #vol{vertical-align:middle;width:90px}
+#muat{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#000;pointer-events:none}
+#muat .lingkar{width:52px;height:52px;border:5px solid #2b2f36;border-top-color:#3e7bfa;border-radius:50%;animation:putar .8s linear infinite}
+@keyframes putar{to{transform:rotate(360deg)}}
+#muat b{font-size:15px;font-weight:400}
 </style></head><body>
 <video id="v" autoplay muted playsinline></video>
+<div id="muat"><div class="lingkar"></div><b id="muatTeks">Lagi nyambung...</b></div>
+<div id="hitung" style="position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#000;color:#fff;text-align:center;padding:20px">
+<div style="font-size:14px;opacity:.8">Siaran akan mulai dalam</div>
+<div id="hitungAngka" style="font:bold 44px monospace"></div>
+</div>
 <video id="panduan" src="panduan.mp4" controls muted playsinline preload="none" hidden></video>
 <div id="bar">
 <div id="s">Lagi nyiapin tontonannya, duduk manis dulu ya...</div>
+<div id="s2" style="display:none;opacity:.8">Siarannya belum mulai lagi, coba cek lagi nanti ya.</div>
 <button id="jeda">Jeda</button><input id="vol" type="range" min="0" max="1" step="0.05" value="1"><button id="bantu">Cara nonton</button><button id="suara">Nyalakan suara</button><button id="penuh">Layar penuh</button>
 </div>
+<script src="https://cdn.jsdelivr.net/npm/livekit-client@2.5.7/dist/livekit-client.umd.min.js"></script>
 <script>
-const tampil=live=>{if(live){const p=document.getElementById('panduan');p.pause();p.hidden=true;document.getElementById('v').hidden=false}};
+const tampil=live=>{document.getElementById('muat').style.display=live?'none':'flex';if(live){const p=document.getElementById('panduan');p.pause();p.hidden=true;document.getElementById('v').hidden=false}};
 document.addEventListener('click',e=>{
   if(e.target.id!=='bantu')return;
   const p=document.getElementById('panduan'), v=document.getElementById('v');
   p.hidden=!p.hidden;v.hidden=!p.hidden;p.hidden?p.pause():p.play();
 });
-const q=new URLSearchParams(location.search), API=q.get('api')||'https://script.google.com/macros/s/AKfycbxQpe3DuauaHcZ5B_bUTMv7u5ccXbd9oTSfOmT8Tnsy21-9bjIGtRog-Pj_a9nesRDH/exec', room=q.get('room')||'live1';
+const q=new URLSearchParams(location.search), API=q.get('api')||'https://script.google.com/macros/s/AKfycbzspkJWuZ3lq0UsA3OBXnA_T6l1FHJ_HBxDVr3dow-gqSmYINAnw2iO6IlUdSfrkPtMdA/exec', room=q.get('room')||'live1';
 const v=document.getElementById('v'), s=document.getElementById('s');
 document.getElementById('suara').onclick=()=>{v.muted=false;v.play()};
 const jeda=document.getElementById('jeda');
@@ -43,36 +54,79 @@ async function api(b){
   return j;
 }
 const tidur=ms=>new Promise(r=>setTimeout(r,ms));
+function status(t){s.textContent=t;const m=document.getElementById('muatTeks');if(m)m.textContent=t}
 async function gabung(){
   const id=Math.random().toString(36).slice(2,10);
   const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
   let selesai=false;
-  const ulang=alasan=>{if(selesai)return;selesai=true;tampil(false);pc.close();console.log(alasan);s.textContent='Masih nyari siarannya, ini lagi dicoba lagi...';setTimeout(gabung,5000)};
-  pc.ontrack=e=>{v.srcObject=e.streams[0];v.play().catch(()=>{})};
+  const ulang=alasan=>{if(selesai)return;selesai=true;tampil(false);pc.close();console.log(alasan);status('Masih nyari siarannya, ini lagi dicoba lagi...');setTimeout(gabung,5000)};
+  let dimatikan=false;
+  pc.ontrack=e=>{v.srcObject=e.streams[0];v.play().catch(()=>{});dimatikan=false;$('s2').style.display='none'};
   pc.onconnectionstatechange=()=>{
-    if(pc.connectionState==='connected'){s.textContent='Udah jalan! Selamat nonton!';tampil(true)}
+    if(pc.connectionState==='connected'){status('Udah jalan! Selamat nonton!');tampil(true)}
+    if(dimatikan)return;
     if(['failed','disconnected'].includes(pc.connectionState))ulang('Jaringan memblokir sambungan (mungkin perlu TURN)');
   };
   try{
     await api({action:'send',to:'studio',msg:{type:'join',id}});
-    let jeda=1200;
-    for(let i=0;i<30&&!pc.remoteDescription;i++){
+    let jeda=500;
+    for(let i=0;i<30&&!pc.remoteDescription&&!dimatikan;i++){
       await tidur(jeda);
       const t0=performance.now();
-      const offer=(await api({action:'poll',to:id})).msgs.find(m=>m.type==='offer');
+      const pesan=(await api({action:'poll',to:id})).msgs;
       jeda=Math.max(700,Math.min(3000,(performance.now()-t0)*2.5));
+      if(pesan.some(m=>m.type==='stop')){dimatikan=true;v.hidden=true;status('Siarannya baru saja dihentikan');$('s2').style.display='none';break}
+      const offer=pesan.find(m=>m.type==='offer');
       if(!offer)continue;
-      s.textContent='Ketemu! Gambarnya lagi disiapin, bentar ya...';
+      status('Ketemu! Gambarnya lagi disiapin, bentar ya...');
       await pc.setRemoteDescription(offer);
       await pc.setLocalDescription(await pc.createAnswer());
-      await new Promise(ok=>{setTimeout(ok,2500);pc.onicegatheringstatechange=()=>pc.iceGatheringState==='complete'&&ok()});
+      await new Promise(ok=>{setTimeout(ok,800);pc.onicegatheringstatechange=()=>pc.iceGatheringState==='complete'&&ok()});
       await api({action:'send',to:'studio',msg:{type:'answer',id,sdp:pc.localDescription.sdp}});
     }
-    if(!pc.remoteDescription)return ulang('Studio tidak menjawab. Cek Mulai live dan nama room');
+    if(dimatikan)return;
+    if(!pc.remoteDescription){status('Lagi nyiapin tontonannya, duduk manis dulu ya...');$('s2').style.display='';return setTimeout(gabung,6000)}
     setTimeout(()=>{if(pc.connectionState!=='connected')ulang('Jaringan memblokir sambungan (mungkin perlu TURN)')},15000);
   }catch(e){ulang(e.message)}
 }
-if(API&&room)gabung();else s.textContent='Buka lewat link penonton dari studio.';
+async function cobaSfu(){
+  try{
+    const r=await fetch(API,{method:'POST',body:JSON.stringify({action:'token',room,identity:'penonton-'+Date.now(),publish:false})});
+    const j=await r.json();if(j.error||!j.url)return false;
+    const rm=new LivekitClient.Room();
+    rm.on(LivekitClient.RoomEvent.TrackSubscribed,(track)=>{
+      if(track.kind==='video')track.attach(v);
+      else{const a=track.attach();a.autoplay=true;document.body.append(a)}
+      tampil(true);
+    });
+    rm.on(LivekitClient.RoomEvent.Disconnected,()=>{tampil(false);status('Sambungan SFU putus, mencoba cara biasa...');gabung()});
+    await rm.connect(j.url,j.token);
+    status('Tersambung lewat SFU (ringan)');
+    return true;
+  }catch(e){console.log('SFU tidak dipakai:',e.message);return false}
+}
+async function cekJadwal(){
+  if(!API||!room)return mulaiNonton();
+  try{
+    const r=await fetch(API,{method:'POST',body:JSON.stringify({action:'jadwal_get',room})});
+    const j=await r.json(), sisa=j.waktu?j.waktu-Date.now():0;
+    if(j.waktu&&sisa>1500){
+      document.getElementById('hitung').style.display='flex';document.getElementById('muat').style.display='none';
+      const el=document.getElementById('hitungAngka');
+      const t=setInterval(()=>{
+        const d=j.waktu-Date.now();
+        if(d<=1000){clearInterval(t);document.getElementById('hitung').style.display='none';mulaiNonton();return}
+        const jj=Math.floor(d/3600000), mm=Math.floor(d/60000)%60, dd=Math.floor(d/1000)%60;
+        el.textContent=(jj?jj+'j ':'')+String(mm).padStart(2,'0')+'m '+String(dd).padStart(2,'0')+'d';
+      },1000);
+      return;
+    }
+  }catch(e){}
+  mulaiNonton();
+}
+function mulaiNonton(){cobaSfu().then(ok=>{if(!ok)gabung()})}
+if(API&&room)cekJadwal();
+else status('Buka lewat link penonton dari studio.');
 </script><script>
 // Suara panduan: dibacakan browser, mengikuti waktu video
 (()=>{
