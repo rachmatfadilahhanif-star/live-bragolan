@@ -6,12 +6,27 @@
 body{margin:0;background:#000;color:#fff;font:15px system-ui,sans-serif;text-align:center}
 video{width:100%;height:80vh;object-fit:contain}
 button{font:inherit;padding:10px 16px;margin:4px;border:0;border-radius:4px;background:#3e7bfa;color:#fff}
+body{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
+video{flex:1 1 0;min-height:0;width:100%;height:auto}
+video[hidden]{display:none}
+#bar{flex:none;padding:4px}
+#bar button{padding:8px 12px}
+#vol{vertical-align:middle;width:90px}
 </style></head><body>
 <video id="v" autoplay muted playsinline></video>
-<div id="s">Menghubungkan ke studio...</div>
-<button id="jeda">Jeda</button><input id="vol" type="range" min="0" max="1" step="0.05" value="1"><button id="suara">Nyalakan suara</button><button id="penuh">Layar penuh</button>
+<video id="panduan" src="panduan.mp4" controls muted playsinline preload="none" hidden></video>
+<div id="bar">
+<div id="s">Lagi nyiapin tontonannya, duduk manis dulu ya...</div>
+<button id="jeda">Jeda</button><input id="vol" type="range" min="0" max="1" step="0.05" value="1"><button id="bantu">Cara nonton</button><button id="suara">Nyalakan suara</button><button id="penuh">Layar penuh</button>
+</div>
 <script>
-const q=new URLSearchParams(location.search), API=q.get('api')||'https://script.google.com/macros/s/AKfycbyixIWttVY007km_9GQj8DIX8TBhVQZ_MhwEYoBdwFBlGUYW6TUOUPre3s7L_w44Il_/exec', room=q.get('room')||'live1';
+const tampil=live=>{if(live){const p=document.getElementById('panduan');p.pause();p.hidden=true;document.getElementById('v').hidden=false}};
+document.addEventListener('click',e=>{
+  if(e.target.id!=='bantu')return;
+  const p=document.getElementById('panduan'), v=document.getElementById('v');
+  p.hidden=!p.hidden;v.hidden=!p.hidden;p.hidden?p.pause():p.play();
+});
+const q=new URLSearchParams(location.search), API=q.get('api')||'https://script.google.com/macros/s/AKfycbxQpe3DuauaHcZ5B_bUTMv7u5ccXbd9oTSfOmT8Tnsy21-9bjIGtRog-Pj_a9nesRDH/exec', room=q.get('room')||'live1';
 const v=document.getElementById('v'), s=document.getElementById('s');
 document.getElementById('suara').onclick=()=>{v.muted=false;v.play()};
 const jeda=document.getElementById('jeda');
@@ -32,19 +47,22 @@ async function gabung(){
   const id=Math.random().toString(36).slice(2,10);
   const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
   let selesai=false;
-  const ulang=alasan=>{if(selesai)return;selesai=true;pc.close();s.textContent=(alasan||'Sambungan putus')+'. Menyambung ulang...';setTimeout(gabung,5000)};
+  const ulang=alasan=>{if(selesai)return;selesai=true;tampil(false);pc.close();console.log(alasan);s.textContent='Masih nyari siarannya, ini lagi dicoba lagi...';setTimeout(gabung,5000)};
   pc.ontrack=e=>{v.srcObject=e.streams[0];v.play().catch(()=>{})};
   pc.onconnectionstatechange=()=>{
-    if(pc.connectionState==='connected')s.textContent='Sedang live';
+    if(pc.connectionState==='connected'){s.textContent='Udah jalan! Selamat nonton!';tampil(true)}
     if(['failed','disconnected'].includes(pc.connectionState))ulang('Jaringan memblokir sambungan (mungkin perlu TURN)');
   };
   try{
     await api({action:'send',to:'studio',msg:{type:'join',id}});
-    for(let i=0;i<15&&!pc.remoteDescription;i++){
-      await tidur(2000);
+    let jeda=1200;
+    for(let i=0;i<30&&!pc.remoteDescription;i++){
+      await tidur(jeda);
+      const t0=performance.now();
       const offer=(await api({action:'poll',to:id})).msgs.find(m=>m.type==='offer');
+      jeda=Math.max(700,Math.min(3000,(performance.now()-t0)*2.5));
       if(!offer)continue;
-      s.textContent='Studio menjawab, menyambungkan video...';
+      s.textContent='Ketemu! Gambarnya lagi disiapin, bentar ya...';
       await pc.setRemoteDescription(offer);
       await pc.setLocalDescription(await pc.createAnswer());
       await new Promise(ok=>{setTimeout(ok,2500);pc.onicegatheringstatechange=()=>pc.iceGatheringState==='complete'&&ok()});
@@ -55,4 +73,24 @@ async function gabung(){
   }catch(e){ulang(e.message)}
 }
 if(API&&room)gabung();else s.textContent='Buka lewat link penonton dari studio.';
-</script></body></html>
+</script><script>
+// Suara panduan: dibacakan browser, mengikuti waktu video
+(()=>{
+  const p=document.getElementById('panduan');
+  if(!window.speechSynthesis)return;
+  const kalimat=[[0,'Buka linknya. Layar hitam? Tidak apa-apa!'],[5,'Tunggu sebentar ya. Jangan dimuat ulang.'],[13,'Memuat lagi? Sabar, diam saja ya!'],[19,'Hore! Sebentar lagi muncul!'],[24,'Mau dengar? Pencet tombol Nyalakan suara!'],[30,'Mau gambar besar? Pencet tombol Layar penuh!']];
+  let kini=-1;
+  p.addEventListener('timeupdate',()=>{
+    if(p.paused||p.hidden)return;
+    let i=0;kalimat.forEach((k,n)=>{if(p.currentTime>=k[0])i=n});
+    if(i===kini)return;
+    kini=i;speechSynthesis.cancel();
+    const u=new SpeechSynthesisUtterance(kalimat[i][1]);u.lang='id-ID';u.rate=.95;
+    const id=speechSynthesis.getVoices().find(v=>v.lang.toLowerCase().startsWith('id'));
+    if(id)u.voice=id;
+    speechSynthesis.speak(u);
+  });
+  p.addEventListener('pause',()=>{kini=-1;speechSynthesis.cancel()});
+})();
+</script>
+</body></html>
